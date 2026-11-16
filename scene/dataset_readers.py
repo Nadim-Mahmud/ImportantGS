@@ -96,7 +96,10 @@ def readColmapCameras(cam_extrinsics, cam_intrinsics, images_folder):
 
         image_path = os.path.join(images_folder, os.path.basename(extr.name))
         image_name = os.path.basename(image_path).split(".")[0]
-        image = Image.open(image_path)
+        # Detach decoded pixels from the file before retaining the image.
+        # Otherwise lazy PIL reads keep one file descriptor per camera open.
+        with Image.open(image_path) as source_image:
+            image = source_image.copy()
 
         cam_info = CameraInfo(uid=uid, R=R, T=T, FovY=FovY, FovX=FovX, image=image,
                               image_path=image_path, image_name=image_name, width=width, height=height)

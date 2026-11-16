@@ -1,0 +1,14 @@
+.git
+.gitmodules
+**/__pycache__
+**/*.pyc
+**/build
+**/*.egg-info
+datasets
+output
+logs
+results
+checkpoints
+*.pt
+*.pth
+*.zip

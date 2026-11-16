@@ -1,0 +1,30 @@
+services:
+  fastgs:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        TORCH_CUDA_ARCH_LIST: ${TORCH_CUDA_ARCH_LIST:-7.0;7.5;8.0;8.6}
+        MAX_JOBS: ${MAX_JOBS:-4}
+    image: fastgs:latest
+    entrypoint: []
+    command: ["/bin/bash"]
+    working_dir: /workspace/fastgs
+    environment:
+      QT_QPA_PLATFORM: xcb
+      DISPLAY: :99
+      LIBGL_ALWAYS_SOFTWARE: "1"
+    volumes:
+      - .:/workspace/fastgs
+    ports:
+      - "127.0.0.1:6009:6009"
+    shm_size: "8gb"
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    stdin_open: true
+    tty: true

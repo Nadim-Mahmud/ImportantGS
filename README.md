@@ -97,6 +97,30 @@ conda env create --file environment.yml
 conda activate fastgs
 ```
 
+### 🐳 Docker
+
+The repository also provides a CUDA-enabled Docker image. Build it from the
+repository root (with the submodules checked out):
+
+```shell
+git submodule update --init --recursive
+docker compose build
+```
+
+Run an interactive container:
+
+```shell
+docker compose run --rm fastgs
+```
+
+The image uses the same Python and PyTorch versions as `environment.yml` and
+compiles the local CUDA extensions during the image build. Set
+`TORCH_CUDA_ARCH_LIST` when building for a specific GPU, for example
+`TORCH_CUDA_ARCH_LIST=8.6 docker compose build`.
+
+Datasets are not mounted automatically. Copy or download a dataset into the
+container, or mount one explicitly for a particular run if needed.
+
 ### 📂 Dataset Organization
 
 Organize your datasets in the following structure:

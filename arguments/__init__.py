@@ -99,6 +99,13 @@ class OptimizationParams(ParamGroup):
         self.dense = 0.001
         self.mult = 0.5      # multiplier for the compact box to control the tile number of each splat
 
+        # Gaussian-count controls (defaults = original FastGS paper values)
+        self.densify_importance_thresh = 5.0   # min multi-view importance score to clone/split
+        self.prune_budget_ratio = 0.5          # fraction of prune candidates actually removed during densification
+        self.densify_min_opacity = 0.005       # opacity prune threshold during densification
+        self.final_prune_min_opacity = 0.1     # opacity prune threshold in final pruning stage
+        self.final_prune_score_thresh = 0.9    # pruning-score threshold in final pruning stage
+
         self.random_background = False
         self.optimizer_type = "default"
         super().__init__(parser, "Optimization Parameters")
