@@ -31,7 +31,8 @@ try:
 except ImportError:
     TENSORBOARD_FOUND = False
 
-from utils.fast_utils import compute_gaussian_score_fastgs, sampling_cameras
+from utils.fast_utils import sampling_cameras, compute_gaussian_score_fastgs
+from utils.im_mask_utils import initial_im_mask_prune
 
 
 def training(dataset, opt, pipe, testing_iterations, saving_iterations, checkpoint_iterations, checkpoint, debug_from, websockets):
@@ -46,6 +47,19 @@ def training(dataset, opt, pipe, testing_iterations, saving_iterations, checkpoi
 
     bg_color = [1, 1, 1] if dataset.white_background else [0, 0, 0]
     background = torch.tensor(bg_color, dtype=torch.float32, device="cuda")
+
+    gaussians.save_ply(os.path.join(scene.model_path, "initial_gaussians.ply"))
+
+    # # One-time im_mask pruning of the initial point cloud (fresh runs only, not when resuming).
+    if opt.im_init_prune and not checkpoint:
+        if not (opt.im_init_prune_ckpt or opt.im_mask_ckpt):
+            raise ValueError("--im_init_prune requires --im_init_prune_ckpt (or --im_mask_ckpt)")
+        n_before = gaussians.get_xyz.shape[0]
+        n_pruned = initial_im_mask_prune(scene.getTrainCameras(), gaussians, pipe, background, opt, out_dir=scene.model_path)
+        print(f"[im_init_prune] Gaussians: {n_before} -> {gaussians.get_xyz.shape[0]} (pruned {n_pruned}, keep_count={opt.im_init_keep_count}, percent={opt.im_init_prune_percent})")
+
+        gaussians.save_ply(os.path.join(scene.model_path, "initial_pruned.ply"))
+
 
     iter_start = torch.cuda.Event(enable_timing = True)
     iter_end = torch.cuda.Event(enable_timing = True)
@@ -122,50 +136,61 @@ def training(dataset, opt, pipe, testing_iterations, saving_iterations, checkpoi
                 scene.save(iteration)
             
             optim_start.record()
-            
+
             # Densification
-            if iteration < opt.densify_until_iter:
-                # Keep track of max radii in image-space for pruning
-                gaussians.max_radii2D[visibility_filter] = torch.max(gaussians.max_radii2D[visibility_filter], radii[visibility_filter])
-                gaussians.add_densification_stats(viewspace_point_tensor, visibility_filter)
+            # if iteration < opt.densify_until_iter:
+            #     # Keep track of max radii in image-space for pruning
+            #     gaussians.max_radii2D[visibility_filter] = torch.max(gaussians.max_radii2D[visibility_filter], radii[visibility_filter])
+            #     gaussians.add_densification_stats(viewspace_point_tensor, visibility_filter)
 
-                if iteration > opt.densify_from_iter and iteration % opt.densification_interval == 0:
-                    size_threshold = 20 if iteration > opt.opacity_reset_interval else None
-                    my_viewpoint_stack = scene.getTrainCameras().copy()
-                    camlist = sampling_cameras(my_viewpoint_stack)
+            #     if iteration > opt.densify_from_iter and iteration % opt.densification_interval == 0:
+            #         size_threshold = 20 if iteration > opt.opacity_reset_interval else None
+            #         my_viewpoint_stack = scene.getTrainCameras().copy()
+            #         camlist = sampling_cameras(my_viewpoint_stack)
 
-                    # The multiview consistent densification of fastgs
-                    importance_score, pruning_score = compute_gaussian_score_fastgs(camlist, gaussians, pipe, bg, opt, DENSIFY=True)                    
-                    gaussians.densify_and_prune_fastgs(max_screen_size = size_threshold, 
-                                                min_opacity = opt.densify_min_opacity, 
-                                                extent = scene.cameras_extent, 
-                                                radii=radii,
-                                                args = opt,
-                                                importance_score = importance_score,
-                                                pruning_score = pruning_score)
-                    progress_bar.write(f"[ITER {iteration}] Densify/prune -> Gaussians: {gaussians.get_xyz.shape[0]}")
+            #         # The multiview consistent densification of fastgs
+            #         importance_score, pruning_score = compute_gaussian_score_fastgs(camlist, gaussians, pipe, bg, opt, DENSIFY=True)                    
+            #         gaussians.densify_and_prune_fastgs(max_screen_size = size_threshold, 
+            #                                     min_opacity = opt.densify_min_opacity, 
+            #                                     extent = scene.cameras_extent, 
+            #                                     radii=radii,
+            #                                     args = opt,
+            #                                     importance_score = importance_score,
+            #                                     pruning_score = pruning_score)
+            #         progress_bar.write(f"[ITER {iteration}] Densify/prune -> Gaussians: {gaussians.get_xyz.shape[0]}")
 
-                if iteration % opt.opacity_reset_interval == 0 or (dataset.white_background and iteration == opt.densify_from_iter):
-                    gaussians.reset_opacity()
+            #     if iteration % opt.opacity_reset_interval == 0 or (dataset.white_background and iteration == opt.densify_from_iter):
+            #         gaussians.reset_opacity()
+
+
+            # if iteration >= 500 and iteration < 5000 and iteration % 500 == 0 and iteration < opt.iterations:
+            #     prune_mask = (gaussians.get_opacity < opt.densify_min_opacity).squeeze()   # 0.005
+            #     gaussians.prune_points(prune_mask)
+            #     progress_bar.write(f"[ITER {iteration}] Prune -> Gaussians: {gaussians.get_xyz.shape[0]}")
+
 
             # The multiview consistent pruning of fastgs. We do it every 10% of training after the halfway point
             # (every 3k iterations after 15k for the default 30k run).
             # In this stage, the model converge basically. So we can prune more aggressively without degrading rendering quality.
             # You can check the rendering results of 20K iterations in arxiv version (https://arxiv.org/abs/2511.04283), the rendering quality is already very good.
-            final_prune_interval = max(opt.iterations // 10, 1)
-            # Never final-prune while densification (and its opacity resets) is still running:
-            # pruning right after reset_opacity() would remove every Gaussian.
-            final_prune_start = max(opt.iterations // 2, opt.densify_until_iter)
-            if iteration % final_prune_interval == 0 and iteration > final_prune_start and iteration < opt.iterations:
-                my_viewpoint_stack = scene.getTrainCameras().copy()
-                camlist = sampling_cameras(my_viewpoint_stack)
+            # final_prune_interval = max(opt.iterations // 10, 1)
+            # # Never final-prune while densification (and its opacity resets) is still running:
+            # # pruning right after reset_opacity() would remove every Gaussian.
+            # final_prune_start = max(opt.iterations // 5, opt.densify_until_iter)
+            # if iteration % final_prune_interval == 0 and iteration > final_prune_start and iteration < opt.iterations:
+            #     my_viewpoint_stack = scene.getTrainCameras().copy()
+            #     camlist = sampling_cameras(my_viewpoint_stack)
 
-                _, pruning_score = compute_gaussian_score_fastgs(camlist, gaussians, pipe, bg, opt)                    
-                gaussians.final_prune_fastgs(min_opacity = opt.final_prune_min_opacity, pruning_score = pruning_score,
-                                             score_thresh = opt.final_prune_score_thresh)
-                progress_bar.write(f"[ITER {iteration}] Final prune -> Gaussians: {gaussians.get_xyz.shape[0]}")
+            #     _, pruning_score = compute_gaussian_score_fastgs(camlist, gaussians, pipe, bg, opt)                    
+            #     gaussians.final_prune_fastgs(min_opacity = opt.final_prune_min_opacity, pruning_score = pruning_score,
+            #                                  score_thresh = opt.final_prune_score_thresh)
+            #     progress_bar.write(f"[ITER {iteration}] Final prune -> Gaussians: {gaussians.get_xyz.shape[0]}")
+
+
+
         
-            # Optimization step
+            # Optimization step (must stay on: without it Adam state is never created and
+            # densification crashes in replace_tensor_to_optimizer; the model also never trains)
             if iteration < opt.iterations:
                 if opt.optimizer_type == "default":
                     gaussians.optimizer_step(iteration)

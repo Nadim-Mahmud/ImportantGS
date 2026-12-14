@@ -92,6 +92,13 @@ class OptimizationParams(ParamGroup):
         
         # fastgs parameters
         self.loss_thresh = 0.1
+        self.im_mask_ckpt = ""   # IMNet_end2end_3 checkpoint; if set, its encoder mask replaces the L1 metric_map
+        # One-time pruning of the initial (SfM) Gaussians before training, using the im_mask of every training view.
+        # Prunes this fraction (0..1) of Gaussians, those with the lowest share of rendered pixels inside the mask.
+        self.im_init_prune = False
+        self.im_init_prune_percent = 0.2
+        self.im_init_keep_count = 0     # if > 0: keep this many Gaussians and ignore im_init_prune_percent
+        self.im_init_prune_ckpt = ""   # model used only for the initial prune; falls back to im_mask_ckpt if empty
         self.grad_abs_thresh = 0.0012  
         self.highfeature_lr = 0.005
         self.lowfeature_lr = 0.0025

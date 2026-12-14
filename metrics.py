@@ -33,7 +33,22 @@ def readImages(renders_dir, gt_dir):
         image_names.append(fname)
     return renders, gts, image_names
 
-def evaluate(model_paths):
+def describe_method(method):
+    """Human-readable description of a test/<method> folder, from its name."""
+    if method.endswith("_enhanced_rnn"):
+        return "ours enhancer (decoder) + ours RNN (256 -> 512)"
+    if method.endswith("_enhanced_reconstructed"):
+        return "ours enhancer (decoder), then upsampled using URNet (256 -> 512)"
+    if method.endswith("_urnet") or method.endswith("_reconstructed"):
+        return "render upsampled using URNet (256 -> 512)"
+    if method.endswith("_upsampled_avg"):
+        return "render upsampled by pixel averaging (256 -> 512)"
+    if method.endswith("_enhanced"):
+        return "ours enhancer (decoder, 256)"
+    return "plain render"
+
+
+def evaluate(model_paths, enhanced_only=False):
 
     full_dict = {}
     per_view_dict = {}
@@ -52,7 +67,9 @@ def evaluate(model_paths):
             test_dir = Path(scene_dir) / "test"
 
             for method in os.listdir(test_dir):
-                print("Method:", method)
+                if enhanced_only and not method.endswith("_enhanced"):
+                    continue
+                print(f"Method: {method}  [{describe_method(method)}]")
 
                 full_dict[scene_dir][method] = {}
                 per_view_dict[scene_dir][method] = {}
@@ -60,7 +77,8 @@ def evaluate(model_paths):
                 per_view_dict_polytopeonly[scene_dir][method] = {}
 
                 method_dir = test_dir / method
-                gt_dir = method_dir/ "gt"
+                gt_dir = method_dir / "gt"
+                print("  GT folder:", gt_dir)
                 renders_dir = method_dir / "renders"
                 renders, gts, image_names = readImages(renders_dir, gt_dir)
 
@@ -99,5 +117,6 @@ if __name__ == "__main__":
     # Set up command line argument parser
     parser = ArgumentParser(description="Training script parameters")
     parser.add_argument('--model_paths', '-m', required=True, nargs="+", type=str, default=[])
+    parser.add_argument('--enhanced_only', action='store_true', help='only evaluate ours_*_enhanced folders')
     args = parser.parse_args()
-    evaluate(args.model_paths)
+    evaluate(args.model_paths, args.enhanced_only)

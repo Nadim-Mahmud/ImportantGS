@@ -49,6 +49,11 @@ RUN python -m pip install --no-build-isolation \
     && python -c "import torch; from simple_knn._C import distCUDA2; import diff_gaussian_rasterization_fastgs; import fused_ssim" \
     && rm -rf /tmp/simple-knn /tmp/diff-gaussian-rasterization_fastgs /tmp/fused-ssim
 
+# Plotting (im_mask histograms etc.). Separate layer so adding it doesn't rebuild the extensions above.
+# matplotlib 3.5.x is the last series that supports Python 3.7.
+RUN python -m pip install "matplotlib==3.5.3" \
+    && python -c "import matplotlib; matplotlib.use('Agg'); import matplotlib.pyplot"
+
 ENV DISPLAY=:99 \
     QT_QPA_PLATFORM=xcb \
     LIBGL_ALWAYS_SOFTWARE=1
