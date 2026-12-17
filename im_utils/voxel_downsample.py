@@ -23,6 +23,7 @@ import numpy as np
 import vtk
 from tqdm import tqdm
 from vtk.util import numpy_support
+import torch
 
 from export_colmap import write_ply, write_points3d_bin
 
@@ -118,6 +119,82 @@ def voxel_downsample(path, voxel_size, skip):
 
     _, _, xyz, rgb = keep_nearest(*(np.concatenate(a) for a in zip(*parts)))
     return xyz, rgb
+
+
+@torch.no_grad()
+def fixed_budgeted_select_seeds(path, N, voxel_size=VOXEL_SIZE, detail_frac=0.55, occ_thresh=0.02, generator=None):
+    """Pick N Gaussian centers from a points3D.bin whose points lie on a grid (as export_colmap writes it).
+
+    The points are put back on their grid (spacing voxel_size, origin at the minimum corner) as a volume
+    V: (D, H, W) along (x, y, z), value = mean of the point's RGB / 255, 0 where there is no point.
+    generator, if given, must be on the device used: CUDA when available, else CPU.
+    Returns:
+        xyz:       (N, 3) float64 jittered centers, world coords
+        rgb:       (N, 3) uint8 color of the voxel each seed came from
+        is_detail: (N,) bool, True = detail seed, False = coverage seed
+    """
+    # 0. Points -> volume V, normalized to [0, 1]
+    with open(path, "rb") as f:
+        n = struct.unpack("<Q", f.read(8))[0]
+    lo, hi = np.full(3, np.inf), np.full(3, -np.inf)
+    with tqdm(total=n, desc="bounds", unit="pt", unit_scale=True) as bar:
+        for xyz, _ in iter_points3d_bin(path):
+            lo, hi = np.minimum(lo, xyz.min(0)), np.maximum(hi, xyz.max(0))
+            bar.update(len(xyz))
+    dims = np.rint((hi - lo) / voxel_size).astype(np.int64) + 1
+    print(f"{n} points, bounds min {lo}, max {hi}, grid {tuple(dims)}")
+
+    rgb_vol = np.zeros((*dims, 3), dtype=np.uint8)
+    with tqdm(total=n, desc="fill grid", unit="pt", unit_scale=True) as bar:
+        for xyz, rgb in iter_points3d_bin(path):
+            ijk = np.rint((xyz - lo) / voxel_size).astype(np.int64)
+            rgb_vol[ijk[:, 0], ijk[:, 1], ijk[:, 2]] = rgb
+            bar.update(len(xyz))
+
+    dev = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    V = torch.from_numpy(rgb_vol).to(dev).sum(-1, dtype=torch.float32).div_(3 * 255)
+    D, H, W = V.shape
+
+    # 1. Gradient magnitude
+    gz, gy, gx = torch.gradient(V)
+    grad_mag = torch.sqrt(gx**2 + gy**2 + gz**2)
+    del gz, gy, gx
+
+    # 2. Occupied voxels only
+    occ = (V.flatten() > occ_thresh).nonzero()[:, 0]
+    g = grad_mag.flatten()[occ]
+    del V, grad_mag
+
+    # 3. Split the budget and check it fits
+    n_detail = round(N * detail_frac)
+    n_cover = N - n_detail
+    n_edges = int((g > 0).sum())
+    if n_detail > n_edges or n_cover > len(occ):
+        raise ValueError(
+            f"N={N} is too large: need {n_detail} detail seeds (have {n_edges} voxels) "
+            f"and {n_cover} coverage seeds (have {len(occ)} voxels)")
+
+    # 4. Detail: probability proportional to gradient, no repeats (Gumbel top-k)
+    u = torch.rand(len(g), device=dev, generator=generator)
+    key = torch.log(g) - torch.log(-torch.log(u))
+    detail = occ[key.topk(n_detail).indices]
+    del u, key, g
+
+    # 5. Coverage: uniform, no repeats
+    cover = occ[torch.randperm(len(occ), device=dev, generator=generator)[:n_cover]]
+
+    # 6. Flat index -> (x, y, z) voxel, then jitter by up to half a voxel
+    idx = torch.cat([detail, cover])
+    voxel = torch.stack([idx // (H * W), idx // W % H, idx % W], dim=-1)
+    mu = voxel + torch.rand(N, 3, device=dev, generator=generator) - 0.5
+
+    is_detail = torch.arange(N, device=dev) < n_detail
+
+    # Back to our data: world coords and the voxel's color
+    voxel = voxel.cpu().numpy()
+    xyz = lo + mu.double().cpu().numpy() * voxel_size
+    rgb = rgb_vol[voxel[:, 0], voxel[:, 1], voxel[:, 2]]
+    return xyz, rgb, is_detail.cpu().numpy()
 
 
 def to_polydata(xyz, rgb):
